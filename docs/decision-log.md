@@ -233,3 +233,52 @@ Follow-up:
 - Endpoint creation currently uses a temporary secret placeholder. Secure secret generation and encryption remain pending.
 - URL validation alone is not sufficient SSRF protection. DNS resolution and IP validation will be implemented later.
 - Audit logging for endpoint operations remains to be integrated.
+
+## Day 5 — Event Ingestion and Idempotency
+
+### Decision 26: Tenant-Scoped Idempotency
+
+**Choice:** Enforce uniqueness on `(tenant_id, idempotency_key)`.
+
+**Reason:**
+- Prevents duplicate event creation for the same tenant and key.
+- Allows different tenants to independently use the same idempotency key.
+- Uses a database unique constraint as the final consistency guard.
+
+### Decision 27: Duplicate Request Handling
+
+**Choice:** Return the original event response when the same idempotency key is reused with identical event data.
+
+**Reason:**
+- Client retries should not create duplicate events or deliveries.
+- Reusing a key with different event data returns HTTP 409 Conflict.
+
+### Decision 28: Transactional Outbox
+
+**Choice:** Persist the event, its delivery records, and corresponding outbox records in one PostgreSQL transaction.
+
+**Reason:**
+- Prevents event and delivery records from being committed without their corresponding outbox records.
+- Allows a separate relay to publish pending outbox records to Redis in a later stage.
+
+### Decision 29: Request Payload Size Limit
+
+**Choice:** Limit POST `/v1/events` request bodies to 1 MB using ASGI middleware.
+
+**Reason:**
+- Prevents excessively large event requests from consuming unnecessary application resources.
+- Enforces the limit against the actual received body size.
+
+### Decision 30: Separate Automated Test Database
+
+**Choice:** Use a dedicated PostgreSQL test database configured through `TEST_DATABASE_URL`.
+
+**Reason:**
+- Keeps automated tests isolated from the development database.
+- Uses transaction rollback to clean up data between tests.
+
+### Day 5 Follow-up Risks
+- Concurrent idempotency conflicts are handled through the database unique constraint and an `IntegrityError` recovery path; true concurrent-request behavior still needs dedicated testing.
+- The manual payload-size testing script is kept separate from pytest test discovery.
+- The outbox relay and Redis delivery worker are not implemented yet.
+- The request-size middleware buffers the request body in memory; production deployment should also consider upstream proxy limits and resource controls.
